@@ -227,3 +227,17 @@ binary_sensor:
 
       // 3. Gesamtstatus (Zeit OK UND Tag OK UND Timer aktiviert)
       return time_ok && day_ok && id(switch_timer_enabled).state;
+
+  - platform: gpio
+    name: "Boot Button"
+    id: boot_button
+    pin:
+      number: ${boot_btn}
+      ignore_strapping_warning: true
+      mode:
+        input: true
+      inverted: true
+    disabled_by_default: true
+    on_press:
+      then:
+        - button.press: btn_restart_normal

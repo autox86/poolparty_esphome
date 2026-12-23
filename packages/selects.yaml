@@ -89,6 +89,7 @@ select:
               id(glo_tuya_allowed) = false;
               id(switch_phdosierpumpe).turn_off();
               id(switch_chlorinator).turn_off();
+              id(switch_relay_tuya).turn_off();
               id(glo_set_frequency) = 70;
 
           } else {

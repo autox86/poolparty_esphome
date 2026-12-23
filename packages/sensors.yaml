@@ -1,4 +1,8 @@
 sensor:
+  - platform: debug
+      psram:
+        name: "Free PSRAM"
+
   - platform: uptime
     id: uptime_raw
     name: "uptime raw"
@@ -135,8 +139,7 @@ sensor:
                 id(glo_tuya_online) = true;
                 id(bs_tuya_online).publish_state(true);
                 ESP_LOGI("tuya", "Daten empfangen -> Online");
-              }
-            }
+              }}
 
   - platform: "tuya"
     name: "Aktueller PH Wert"
@@ -212,7 +215,7 @@ sensor:
       sorting_weight: 66
     state_class: measurement
     # Device_class 'water' erwartet oft L, daher bei m³/h ggf. weglassen oder lassen
-    device_class: gas
+    device_class: water
     icon: "mdi:hydro-power"
     unit_of_measurement: "m³/h"
     filters:
@@ -234,13 +237,17 @@ sensor:
       filters:
         # Umrechnung der Pulse direkt in Kubikmeter
         - lambda: |-
-            return (x / 27.0) / 1000.0;
+            return (x / 12.0) / 1000.0;
 
 ###################### YF S201 Flow Meter – Messzelle###########################
 ################################################################################
   - platform: pulse_counter
     id: flow_meter
-    pin: ${yfs201}
+    #pin: ${yfs201}
+    pin:
+      number: ${yfs201}
+      mode: INPUT
+      inverted: true
     name: "Durchfluss Messzelle L-Std."
     update_interval: 5s
     web_server:
@@ -465,7 +472,7 @@ sensor:
     lambda: |-
       float pwr = id(pzem_dc_power_raw).state;
       // Wir prüfen, ob dein Umpol-Relais gerade aktiv ist
-      if (!(id(switch_chlor_direction_gpio).state) && (pwr >= 4.0)) {
+      if (!(id(switch_chlor_dir_left_gpio).state) && (pwr >= 4.0)) {
         return pwr * -1.0;
       } else {
         return pwr;

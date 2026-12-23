@@ -61,7 +61,7 @@ interval:
       #     condition:
       #       - time.has_time
       #       - lambda: return id(glo_ph_allowed); //falls nicht erlaubt durch Workmode, wird es nicht gestartet
-      #       - lambda: return !id(switch_relay2_ph).state;
+      #       - lambda: return !id(switch_relay_ph).state;
       #       - lambda: |-
       #           if (id(use_flow_dn50)) {
       #             return (id(flow_pump).state > id(glo_flow_min) && (id(inv_running).state == 1));
@@ -72,7 +72,7 @@ interval:
           condition:
             - time.has_time
             - lambda: "return id(glo_ph_allowed);" # Check ob Modus (Auto/Manuell) es erlaubt
-            - lambda: "return !id(switch_relay2_ph).state;" # Nur starten, wenn Pumpe nicht eh schon läuft
+            - lambda: "return !id(switch_relay_ph).state;" # Nur starten, wenn Pumpe nicht eh schon läuft
             
             # Die neue, kombinierte Durchfluss-Prüfung:
             - lambda: |-
@@ -203,7 +203,7 @@ interval:
             # Nur ausführen, wenn Chlor oder PH ODER Pumpe läuft - während Pumpe laut timer nicht laufen sollte
             # (Wir erweitern die Bedingung: ...oder wenn Frostschutz noch aktiv ist)
             - lambda: |-
-                return (id(switch_chlor_run_gpio).state || id(switch_relay2_ph).state) || !id(bs_timer_allows_run).state || id(glo_frost_active);
+                return (id(switch_chlor_dir_right_gpio).state || id(switch_relay_ph).state) || !id(bs_timer_allows_run).state || id(glo_frost_active);
           then:
             - lambda: |-
                 // --- 0. FROSTSCHUTZ LOGIK  ---
@@ -235,19 +235,19 @@ interval:
                     flow_ok = false;
                 }
 
-                // Wenn Inverter nicht läuft ODER Flow nicht okay ist -> Not-Aus
-                if (!inv_ok || !flow_ok) {
+                // Wenn der Timer-Lauf erlaubt ist UND (Inverter nicht läuft ODER Flow nicht okay ist) -> Not-Aus
+                if (id(bs_timer_allows_run).state && (!inv_ok || !flow_ok)) {
                     if (!inv_ok) {
-                        ESP_LOGE("safety-interval", "SICHERHEITS-STOPP: Inverter läuft nicht!");
+                        ESP_LOGE("safety-interval", "SICHERHEITS-STOPP: Inverter läuft nicht während Timer-Intervall!");
                     } else {
-                        ESP_LOGE("safety-interval", "SICHERHEITS-STOPP: Durchfluss zu niedrig (DN50 oder S201)!");
+                        ESP_LOGE("safety-interval", "SICHERHEITS-STOPP: Durchfluss zu niedrig während Timer-Intervall!");
                     }
                     
                     id(script_stopp_all).execute();
                     return; // Beendet das Lambda sofort
                 }
                 // --- B. CHLORINATOR LOGIK ---
-                if (id(switch_chlor_run_gpio).state) {
+                if (id(switch_chlor_dir_right_gpio).state) {
                   id(chlorinator_today_run_time) += 7;
                   id(chlorinator_remaining_seconds) -= 7;
                   
@@ -298,8 +298,8 @@ interval:
                   // --- NEU: Stromfluss-Überwachung im Betrieb
                   if (!id(switch_chlor_debug).state) {
                     
-                    // Wenn der Strom unter e.g. 1.5A liegt ODER der PZEM gar nicht online ist
-                    if (!id(bs_pzem_online).state || id(pzem_dc_current).state < id(glo_pzem_min)) {
+                    // Wenn der Strom unter e.g. 1.5A liegt
+                    if (id(pzem_dc_current).state < id(glo_pzem_min)) {
                         id(glo_chlor_fail_count)++;
                         if (id(glo_chlor_fail_count) >= 2) {
                           id(glo_chlor_error_lockout) = true;
@@ -316,7 +316,7 @@ interval:
                 }
 
                 // // --- C. pH-DOSIER LOGIK (Verbesserte Sicherheitsprüfung) ---
-                // if (id(switch_relay2_ph).state) {
+                // if (id(switch_relay_ph).state) {
                 //     float flow_rate = id(ph_ml_per_second);
                     
                 //     // 1. Aktuelle Menge berechnen BEVOR wir die Zeit erhöhen
@@ -357,7 +357,7 @@ interval:
                 // }
 
                 // --- C. pH-DOSIER LOGIK (Vereinheitlichtes Schema) ---
-                if (id(switch_relay2_ph).state) {
+                if (id(switch_relay_ph).state) {
                   float flow_rate = id(ph_ml_per_second);
                   float current_cycle_ml = id(phdispenser_cycle_time) * flow_rate; // 1. Aktuelle Menge berechnen BEVOR wir die Zeit erhöhen
 
@@ -429,8 +429,9 @@ interval:
 
                 bool run_allowed = id(bs_timer_allows_run).state || 
                                   id(glo_frost_active) || 
-                                  id(switch_chlor_run_gpio).state || 
-                                  id(switch_relay2_ph).state;
+                                  id(switch_chlor_dir_right_gpio).state || 
+                                  id(switch_chlor_dir_left_gpio).state ||
+                                  id(switch_relay_ph).state;
 
                 if (!run_allowed) {
                   if (id(inv_running).state == 1 && id(glo_pump_active_via_automation)) {
@@ -443,7 +444,7 @@ interval:
                     // Status-Flag zurücksetzen
                     id(glo_pump_active_via_automation) = false;
                   }
-                  // Wenn sie läuft, aber NICHT von der Automatik gestartet wurde
+                  // Wenn sie läuft, aber NICHT von der Automatik gestartet wurde, schreiben wir ein Log
                   else if (id(inv_running).state == 1 && !id(glo_pump_active_via_automation)) {
                     // Statischer Zähler, damit das Log nur alle 5 Minuten (ca. 42 Zyklen à 7s) nervt
                     static int manual_log_count = 0;

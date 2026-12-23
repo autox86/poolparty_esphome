@@ -34,7 +34,7 @@ script:
 
   #           if (id(glo_tuya_toggle_count) >= 3) {
   #             ESP_LOGW("tuya_watchdog", "Toggle-Impuls für Modus: %s", id(glo_tuya_allowed) ? "AN" : "AUS");
-  #             id(switch_relay3_tuya).turn_on();
+  #             id(switch_relay_tuya).turn_on();
   #             id(glo_tuya_toggle_count) = 0;
               
   #             // DIE VERSICHERUNG:
@@ -64,7 +64,7 @@ script:
           bool needs_toggle = false;
           uint32_t now = millis();
           const uint32_t timeout_ms = 60000;      // 1 Minute kein Signal
-          const uint32_t lockout_window = 3600000; // 60 Minuten Zeitfenster
+          const uint32_t lockout_window = 600000; // 10 Minuten Zeitfenster
 
           // 1. TIMEOUT-CHECK
           if (id(glo_tuya_allowed) && (now - id(glo_tuya_last_seen_ms) > timeout_ms)) {
@@ -86,7 +86,7 @@ script:
 
             if (id(glo_tuya_toggle_count) >= 3) {
               
-              // --- NEU: LOCKOUT LOGIK START ---
+              // --- START--> NEU: LOCKOUT LOGIK  ---
               // Wenn das Zeitfenster abgelaufen ist, Zähler zurücksetzen
               if (now - id(glo_tuya_lockout_start_ms) > lockout_window) {
                 id(glo_tuya_lockout_start_ms) = now;
@@ -96,18 +96,24 @@ script:
               id(glo_tuya_lockout_counter)++;
 
               if (id(glo_tuya_lockout_counter) >= 4) {
-                ESP_LOGE("tuya_watchdog", "!!! LOCKOUT !!! 4 Toggles in 60 Min. Hardware gesperrt!");
+                ESP_LOGE("tuya_watchdog", "!!! LOCKOUT !!! 4 Toggles in 10 Min. Hardware gesperrt!");
                 id(glo_tuya_error_lockout) = true;
                 id(bs_tuya_lockout).publish_state(true);
+                
                 //Wir verbieten PH und ORP zu laufen!
                 id(glo_orp_allowed) = false;
                 id(glo_ph_allowed) = false;
+                
+                //Die Tuya Werte werden auf NAN gesetzt!
+                id(ph_measvalue).publish_state(NAN);
+                id(orp_measvalue).publish_state(NAN);
+                id(tuya_temp).publish_state(NAN);
                 return;
               }
-              // --- NEU: LOCKOUT LOGIK ENDE ---
+              // --- NEU: LOCKOUT LOGIK --> ENDE ---
 
               ESP_LOGW("tuya_watchdog", "Toggle-Impuls für Modus: %s", id(glo_tuya_allowed) ? "AN" : "AUS");
-              id(switch_relay3_tuya).turn_on();
+              id(switch_relay_tuya).turn_on();
               id(glo_tuya_toggle_count) = 0;
               
               id(glo_tuya_last_seen_ms) = now; 
@@ -181,12 +187,14 @@ script:
               id(select_flowsensor).publish_state("Keinen Flow Sensor");
           }
 
-      # 2. ZeitSync
-      - wait_until:
-          condition:
-            time.has_time:
-          timeout: 15s
-      
+
+      ##Comment if you have an RTC Clock
+      # # 2. ZeitSync
+      # - wait_until:
+      #     condition:
+      #       time.has_time:
+      #     timeout: 15s
+
       - delay: 10s
       - lambda: |-
           
@@ -204,13 +212,13 @@ script:
 
           // --- DER ABGLEICH ---
           if (is_online != id(switch_chlorinator).state) {
-              id(boot_log_buffer) += "DISREPANZ: Netzteil ist AN! Schalte Chlorinator AUS...\n";
+              id(boot_log_buffer) += "DISREPANZ: Chlorinator ist AN! Schalte Chlorinator AUS...\n";
               id(switch_chlorinator).turn_off(); 
           } else {
               id(boot_log_buffer) += "STATUS: Alles synchron. Keine Aktion nötig.\n";
           }
 
-          ///////// Inverter Online Status after Boot ////////
+          ///////// Inverter (FU) Online Status after Boot ////////
           ////////////////////////////////////////////////////
           // Wir holen den Rohwert des Spannungssensors
           float run_state = id(inv_running).state;
@@ -265,7 +273,7 @@ script:
           id(last_reset_reason_sensor).publish_state(reason_str);
 
           ///////// Prüfen auf Maintenance Schalter und setzen  ////////
-          //////////des Workmodes nach Reboot (Sicherheitshalber////////
+          //////////des Workmodes nach Reboot (Sicherheitshalber)////////
           // 1. Wir prüfen den echten Hardware-Zustand des Schalters
           if (id(bs_maintenance).state) {
             id(boot_log_buffer) += "BOOT-CHECK: Schalter steht auf WARTUNG. Erzwinge Modus...\n";
@@ -282,6 +290,7 @@ script:
             call.perform();
           }
 
+          // Verursacht Probleme! - Testen und später löschen
           // //Workmode erneut setzen nach Reboot (Sicherheitshalber)
           // // Wir lösen die komplette Logik aus, als hätte jemand den das Select ausgewählt
           // auto call = id(select_work_mode).make_call();
@@ -310,7 +319,8 @@ script:
     mode: restart # Wichtig: Falls es neu getriggert wird, bricht es alte Delays ab
     then:
       # 1. Erstmal alles AUS (Sicherheit!)
-      - switch.turn_off: switch_chlor_run_gpio
+      - switch.turn_off: switch_chlor_dir_right_gpio
+      - switch.turn_off: switch_chlor_dir_left_gpio
       - delay: 5s # Kurze Pause, damit die H-Brücke abfallen kann
       
       # 2. Richtung umschalten
@@ -654,7 +664,7 @@ script:
           if (id(ph_tank_refill)) {
             id(bs_tank_empty).publish_state(true);
           }
-          if (id(switch_relay2_ph).state) {
+          if (id(switch_relay_ph).state) {
               // 1. PH Heute Menge (ml oder l)
               if (id(ph_today_ml) < 1000.0f) {
                   id(txt_sens_ph_today).publish_state(str_sprintf("%.0f ml", id(ph_today_ml)));
@@ -694,12 +704,12 @@ script:
 
 
           // Falls die Elektrolyse gerade gar nicht läuft (0A), keinen Alarm schlagen
-          if (id(switch_chlor_run_gpio).state) {
+          if (id(switch_chlor_dir_right_gpio).state) {
           
 
-            // 1. Aktuelle Wassertemperatur holen (Fallback auf 25°C, falls Sensor defekt)
+            // 1. Aktuelle Wassertemperatur holen (Fallback auf 50°C, falls Sensor defekt)
             float temp = id(sensor_water_temp).state; 
-            if (isnan(temp)) temp = 25.0;
+            if (isnan(temp)) temp = 50.0;
 
             // 2. Das eingestellte Limit temperaturkompensieren (2% pro Grad)
             // Das Limit sinkt, wenn das Wasser kälter als 25°C ist.
@@ -743,36 +753,37 @@ script:
             return;
           }
           id(switch_chlorinator).publish_state(true);
-      
-      # Einschalten des Chlorinators
-      # Schritt 1: 24V einschalten, falls diese aus ist
-      - if:
-          condition:
-            - lambda: 'return !id(bs_pzem_online).state;'
-          then:
-            - switch.turn_on: switch_relay4_power24v
-            - lambda: |- 
-                ESP_LOGI("switch_chlorinator", "24 Volt Netzteil eingeschaltet!");
-                id(switch_chlorinator).publish_state(true);
-            - delay: 2s
+
+##Nicht mehr benötigt, kann später gelöscht werden
+      # # Einschalten des Chlorinators
+      # # Schritt 1: 24V einschalten, falls diese aus ist
+      # - if:
+      #     condition:
+      #       - lambda: 'return !id(bs_pzem_online).state;'
+      #     then:
+      #       - switch.turn_on: switch_relay_power24v
+      #       - lambda: |- 
+      #           ESP_LOGI("switch_chlorinator", "24 Volt Netzteil eingeschaltet!");
+      #           id(switch_chlorinator).publish_state(true);
+      #       - delay: 2s
 
       # Schritt 2: Polarity Script - Umpolung
       - script.execute: script_chlorinator_polarity
+      # Schritt 3: H-Brücke einschalten und Zelle mit 24V bestromen
       - if:
           condition:
             lambda: return id(chlorinator_polarity);
           then:
-            - switch.turn_on: switch_chlor_direction_gpio # Richtung "GPIOHigh"
-            - lambda: ESP_LOGI("switch_chlorinator", "H-BrückePhase GPIO = 3,3V");
+            - switch.turn_off: switch_chlor_dir_right_gpio # Richtung "Rechts" aus
+            - delay: 10s # DIE WICHTIGSTE PAUSE: Dead-Time vor dem Einschalten des Stroms
+            - switch.turn_on: switch_chlor_dir_left_gpio # Richtung "Links" an
+            - lambda: ESP_LOGI("Start Chlorinator - switch_chlorinator", "Linkes Relay an");
           else:
-            - switch.turn_off: switch_chlor_direction_gpio # Richtung "GPIOLow"
-            - lambda: ESP_LOGI("switch_chlorinator", "H-BrückePhase GPIO = 0V");
-      - delay: 10s # DIE WICHTIGSTE PAUSE: Dead-Time vor dem Einschalten des Stroms
-      
-      # Schritt 3: H-Brücke einschalten und Zelle mit 24V bestromen
-      - switch.turn_on: switch_chlor_run_gpio
+            - switch.turn_off: switch_chlor_dir_left_gpio # Richtung "Links" aus
+            - delay: 10s # DIE WICHTIGSTE PAUSE: Dead-Time vor dem Einschalten des Stroms
+            - switch.turn_on: switch_chlor_dir_right_gpio # Richtung "Rechts" an
+            - lambda: ESP_LOGI("Start Chlorinator - switch_chlorinator", "Rechtes Relay an");
       - lambda: |-
-          ESP_LOGI("switch_chlorinator", "Start Chlorinator - H-BrückePWMH GPIO = 3,3V");
           ESP_LOGI("chlorinator", "Geplante Laufzeit: %d Sek", id(chlorinator_runtime_seconds));
           ESP_LOGI("switch_chlorinator", "Aktuelle Restlaufzeit: %d Sek", id(chlorinator_remaining_seconds));
 

@@ -106,7 +106,7 @@ switch:
       sorting_group_id: grp_debug
     disabled_by_default: true 
     # lambda: |-
-    #   return id(switch_chlor_run_gpio).state;
+    #   return id(switch_chlor_dir_right_gpio).state;
     turn_on_action:
       then:
         - if:
@@ -129,20 +129,18 @@ switch:
         - lambda: |-
             id(switch_chlorinator).publish_state(false);
             ESP_LOGI("switch_chlorinator", "Turn_off_action: Stopp Chlorinator");
-            ESP_LOGI("switch_chlorinator", "Stoppe Strom auf Zelle - H-BrückePWMH GPIO = 0V");
-            ESP_LOGI("switch_chlorinator", "Schalte Richtung aus (Ziel: Rechts) - H-BrückePhase GPIO = 0V");
-            ESP_LOGI("switch_chlorinator", "Falls 24V Netzteil noch läuft - aus!");
-        - switch.turn_off: switch_chlor_run_gpio #H-Brücke auschalten
+            ESP_LOGI("switch_chlorinator", "Stoppe sicherheitshalber rechtes und linkes Relay zur Zelle");
+        - switch.turn_off: switch_chlor_dir_right_gpio #Rechtes Relay Abschalten
         - delay: 1s
-        - switch.turn_off: switch_chlor_direction_gpio #H-Brücke Richtung ausschalten
+        - switch.turn_off: switch_chlor_dir_left_gpio #Linkes Relay Abschalten
         
-        # 24V ausschalten, falls diese eingeschaltet ist
-        - if:
-            condition:
-              - lambda: 'return id(bs_pzem_online).state;'
-            then:
-              # Netzteil ausschalten über Impuls an Eltako, darum switch.turn_on zum "togglen"
-              - switch.turn_on: switch_relay4_power24v 
+        # # 24V ausschalten, falls diese eingeschaltet ist
+        # - if:
+        #     condition:
+        #       - lambda: 'return id(bs_pzem_online).state;'
+        #     then:
+        #       # Netzteil ausschalten über Impuls an Eltako, darum switch.turn_on zum "togglen"
+        #       - switch.turn_on: switch_relay_power24v 
 
 #Working CONF but Switch remains active on WebServer #https://github.com/esphome/esphome-webserver/issues/190
 # #Schalter für die PH Dosierpumpe - Minimale Bedingungen um manuell schalten zu können
@@ -172,7 +170,7 @@ switch:
                   ESP_LOGI("switch_phdosierpumpe", "Validierung erfolgreich, Zähler zurückgesetzt.");
 
               # 3. Physisch schalten
-              - switch.turn_on: switch_relay2_ph
+              - switch.turn_on: switch_relay_ph
               - text_sensor.template.publish:
                       id: txt_sens_status
                       state: "switch_phdosierpumpe , Dosierung aktiv"
@@ -194,91 +192,120 @@ switch:
               - rtttl.play: 'error:d=8,o=5,b=100:4e6' # Kurzer Piep für Fehler!
               - switch.turn_off: switch_phdosierpumpe
     turn_off_action:
-      - switch.turn_off: switch_relay2_ph
+      - switch.turn_off: switch_relay_ph
       - lambda: |-
           id(switch_phdosierpumpe).publish_state(false);
           id(glo_ph_remaining_seconds) = 0;
           ESP_LOGI("switch_phdosierpumpe", "PH Dosierung beendet. Letzter Zyklus: %.1f ml", id(ph_last_cycle_ml));
           id(txt_sens_status).publish_state(esphome::str_sprintf("PH Dosierung beendet. Letzter Zyklus: %.1f ml", id(ph_last_cycle_ml)));
 
-
-  #H-Brücke schaltet Chlorinator: Phase-Pin für die Richtung
+  #Relay 1 == PH Dosieranlage - Internal = Not showing in HA
   - platform: gpio
-    id: switch_chlor_direction_gpio
+    id: switch_relay_ph
     internal: True
+    restore_mode: "ALWAYS_OFF"
     pin:
-      number: ${phase_hbridge}
-      inverted: False
-      mode: 
+      pca9554: tca9554_hub
+      number: ${dig_out_ph}
+      mode:
         output: true
-        pulldown: true
-    restore_mode: "ALWAYS_OFF"
+    inverted: true
 
-  #H-Brücke schaltet Chlorinator: pwmH-Pin für die Richtung
+  #Relay 2 == W2839 Tuya an / aus
   - platform: gpio
-    id: switch_chlor_run_gpio
+    id: switch_relay_tuya
     internal: True
+    restore_mode: "ALWAYS_OFF"
     pin:
-      number: ${pwmh_hbridge}
-      inverted: False
-      mode: 
+      pca9554: tca9554_hub
+      number: ${dig_out_tuya}
+      mode:
         output: true
-        pulldown: true
-    restore_mode: "ALWAYS_OFF"
+    inverted: true
 
-  #Relay 1 == Not used
+  #DigOut 3 == not used
   - platform: gpio
-    id: switch_relay1_no_use
+    id: switch_relay_no_use
     internal: True
-    pin: ${pin_relay1}
     restore_mode: "ALWAYS_OFF"
-    
-  #Relay 2 == PH Dosieranlage - Internal = Not showing in HA
+    pin:
+      pca9554: tca9554_hub
+      number: ${dig_out_3}
+      mode:
+        output: true
+    inverted: true
+
+  #DigOut 4 == Netzteil 24V - - Internal = Not showing in HA
   - platform: gpio
-    id: switch_relay2_ph
+    id: switch_relay_power24v
     internal: True
-    pin: ${pin_relay2}
     restore_mode: "ALWAYS_OFF"
+    pin:
+      pca9554: tca9554_hub
+      number: ${dig_out_4}
+      mode:
+        output: true
+    inverted: true
 
-  #Relay 3 == W2839 Tuya an / aus
+  # #DigOut 4 == not used
+  # - platform: gpio
+  #   id: switch_relay_no_use4
+  #   internal: True
+  #   restore_mode: "ALWAYS_OFF"
+  #   pin:
+  #     pca9554: tca9554_hub
+  #     number: ${dig_out_4}
+  #     mode:
+  #       output: true
+  #   inverted: true
+
+  #DigOut 5 == not used
   - platform: gpio
-    id: switch_relay3_tuya
+    id: switch_relay_no_use5
     internal: True
-    pin: ${pin_relay3}
     restore_mode: "ALWAYS_OFF"
-    on_turn_on:
-      then:
-        - delay: 200ms
-        - switch.turn_off: switch_relay3_tuya
+    pin:
+      pca9554: tca9554_hub
+      number: ${dig_out_5}
+      mode:
+        output: true
+    inverted: true
 
-  #Relay 4 == Netzteil 24V - - Internal = Not showing in HA
+  #DigOut 6 == not used
   - platform: gpio
-    id: switch_relay4_power24v
+    id: switch_relay_no_use6
     internal: True
-    pin: ${pin_relay4}
     restore_mode: "ALWAYS_OFF"
-    on_turn_on:
-      then:
-        - delay: 200ms
-        - switch.turn_off: switch_relay4_power24v
+    pin:
+      pca9554: tca9554_hub
+      number: ${dig_out_6}
+      mode:
+        output: true
+    inverted: true
 
-  #Switch to restart the device
-  - platform: restart
-    name: "Neustart (Normal)"
-    id: restart_switch
-    web_server:
-      sorting_group_id: grp_system
-    entity_category: diagnostic
-    icon: "mdi:restart"
+  #Relay 7 H-Brücke schaltet Chlorinator: Richtung Links
+  - platform: gpio
+    id: switch_chlor_dir_left_gpio
+    internal: True
+    restore_mode: "ALWAYS_OFF"
+    pin:
+      pca9554: tca9554_hub
+      number: ${dig_out_chlor_left}
+      mode:
+        output: true
+    inverted: true
 
-  - platform: safe_mode
-    name: "Neustart (Safe Mode)"
-    id: restart_safe
-    disabled_by_default: true 
-    web_server:
-      sorting_group_id: grp_debug
-    entity_category: diagnostic
-    icon: "mdi:shield-sync"
+  #Relay 8 H-Brücke schaltet Chlorinator: Richtung Rechts
+  - platform: gpio
+    id: switch_chlor_dir_right_gpio
+    internal: True
+    restore_mode: "ALWAYS_OFF"
+    pin:
+      pca9554: tca9554_hub
+      number: ${dig_out_chlor_right}
+      mode:
+        output: true
+    inverted: true
 
   #The factory_reset component allows you to invalidate (reset) all ESPHome preferences stored in flash memory and reboot your node
   - platform: factory_reset
@@ -313,7 +340,6 @@ switch:
     # damit ESPHome nicht meckert. Er wird nur via Lambda gelesen.
     turn_on_action: []
     turn_off_action: []
-
 
   - platform: template
     id: switch_timer_mon

@@ -29,10 +29,11 @@ substitutions:
   #domain: !secret domain_iot
   #domain: !secret domain_pidri
 
-  ssid1_ap: !secret wifi_pidri
-  ssid1_pw: !secret wifi_pidri_pass
-  ssid2_ap: !secret wifi_autox
-  ssid2_pw: !secret wifi_autox_pass
+  ssid1_ap: !secret wifi_autox
+  ssid1_pw: !secret wifi_autox_pass
+  # ssid2_ap: !secret wifi_pidri
+  # ssid2_pw: !secret wifi_pidri_pass
+
 
   #GPIO definitions
   pin_relay1:               GPIO25
@@ -62,9 +63,9 @@ substitutions:
   maintenance:              GPIO39
 
   #Input/Output GPIO - All Screw Header
-  phase_hbridge:            GPIO14
-  onewire:                  GPIO15
-  inout16:                  GPIO16
+  phase_hbridge:            GPIO13
+  onewire:                  GPIO14
+  inout16:                  GPIO15
   inout27          :        GPIO27 #GPIO27 / RF433
 
   #Code Subs
@@ -104,7 +105,7 @@ substitutions:
       #update_interval (Optional, Time): The interval that the sensors should be checked. Defaults to 60 seconds.
   throttle_modbus_heatpump:      "200ms"
   upd_int_modbus_heatpump:       "60s"
-  throttle_modbus_energy_meter:  "5s"
+  throttle_modbus_energy_meter:  "100ms"
   upd_int_modbus_energy_meter:   "60s"
 
   # #Poolcontroller-Logics Intial Values
@@ -114,9 +115,12 @@ substitutions:
 
 esphome:
   name: "${friendly_name}"
+  min_version: 2025.5.0
+  comment: ${device_comment}
+  name_add_mac_suffix: false
   project:
     name: "autox86.poolparty"
-    version: "1.0.1"
+    version: "3.0.1"
   on_boot:
     priority: ${on_boot_prior}
     then:
@@ -142,26 +146,6 @@ esp32:
   framework:
     #type: arduino
     type: esp-idf
-
-
-
-status_led:
-#LED-Zustand Bedeutung
-# Blinken langsam ->  WLAN wird gesucht
-# Blinken schnell ->  Verbindung zu API/MQTT noch nicht fertig
-# Dauerlicht AN ->  WLAN + API/MQTT OK
-# Aus -> Gerät ist aus / GPIO invertiert
-  pin:
-    number: ${ledwifi}
-    inverted: true
-
-output:
-  - platform: ledc
-    pin: ${buzzer}
-    id: rtttl_out
-
-rtttl:
-  output: rtttl_out
 
 #Must be activated to enter safe mode after 10 failed normal boot
 safe_mode:
@@ -223,8 +207,8 @@ wifi:
   networks:
     - ssid: "${ssid1_ap}"
       password: "${ssid1_pw}"
-    - ssid: "${ssid2_ap}"
-      password: "${ssid2_pw}"
+    # - ssid: "${ssid2_ap}"
+    #   password: "${ssid2_pw}"
     
     #https://esphome.io/components/wifi.html#connecting-to-multiple-networks
     #Instead using a AP, using a Rescue Network, so you can span a AP 
@@ -245,6 +229,8 @@ wifi:
           ESP_LOGW("wifi", "WLAN getrennt");
 
   ap:
+
+captive_portal:
 
 #Enable Web server
 web_server:
@@ -276,8 +262,6 @@ web_server:
     - id: grp_debug
       name: "Diagnostik + Testing only (Gefährlich kaum Sicherheiten!)"
       sorting_weight: 140
-
-captive_portal:
 
 #Sync time with SNTP
 time:
@@ -318,6 +302,36 @@ time:
               // Optional: Falls du einen Text-Sensor hast, 
               // sofort aktualisieren, damit 00:00 im Dashboard steht
               id(runtime_today).update(); //Tageszähler Pumpe
+      # Jeden 1. Januar um 00:00:00 Uhr
+      - seconds: 0
+        minutes: 0
+        hours: 0
+        days_of_month: 1
+        months: 1
+        then:
+          - lambda: |-
+              // Setzt den internen Zähler des pulse_counter auf 0
+              id(flow_pump).set_total_pulses(0);
+
+
+
+status_led:
+#LED-Zustand Bedeutung
+# Blinken langsam ->  WLAN wird gesucht
+# Blinken schnell ->  Verbindung zu API/MQTT noch nicht fertig
+# Dauerlicht AN ->  WLAN + API/MQTT OK
+# Aus -> Gerät ist aus / GPIO invertiert
+  pin:
+    number: ${ledwifi}
+    inverted: true
+
+output:
+  - platform: ledc
+    pin: ${buzzer}
+    id: rtttl_out
+
+rtttl:
+  output: rtttl_out
 
 
 uart:

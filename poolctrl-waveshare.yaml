@@ -1,0 +1,613 @@
+######################################################################
+# Pool
+# - Volumen: 45 m³
+# - Salzwasserpool, Salzkonzentration Zodiac LM2: 3200–4000 ppm
+# - Temperatur Referenz: 25 °C
+# - Idealer pH-Wert: 7.2
+
+# Poolpumpe
+# - Förderleistung bei 100%: 12 m³/h
+# - Frequenz über Inverter steuerbar
+
+# Chlorinator / Elektrolyse
+# - Zodiac LM2-40, max 40 g/h Chlor
+# - ORP Zielwert: 750 mV
+# - Chlorbedarf wird über ORP Δ ermittelt
+
+# PH-Dispenser
+# - Maximal pro Zyklus: 100 ml
+# - Maximal pro Tag: 300 ml
+# - Tankkapazität: 20 L
+######################################################################
+
+substitutions:
+  device_name: "poolcontroller"
+  device_comment: "WaveShare ESP32-S3-POE-ETH-8DI-8DO Device"
+  friendly_name: "pool"
+
+  #wifi domain to use, standard =  .local
+  domain: .local
+  #domain: !secret domain_iot
+  #domain: !secret domain_pidri
+
+  ssid1_ap: !secret wifi_autox
+  ssid1_pw: !secret wifi_autox_pass
+  # ssid2_ap: !secret wifi_pidri
+  # ssid2_pw: !secret wifi_pidri_pass
+
+
+  #GPIO definitions
+  can_tx:                   GPIO02 #Internal use only
+  can_rx:                   GPIO03 #Internal use only
+  ledwifi:                  GPIO38
+  buzzer:                   GPIO46
+  txd0:                     GPIO43 #Screw Terminal?
+  rxd0:                     GPIO44 #Screw Terminal?
+  txd1:                     GPIO17 #Modbus & Screw Terminal?
+  rxd1:                     GPIO18 #Modbus & Screw Terminal?
+  i2cint:                   GPIO40
+  i2cscl:                   GPIO41 #Pin Header & Screw Terminal
+  i2csda:                   GPIO42 #Pin Header & Screw Terminal
+  flow_control:             GPIO21
+  boot_btn:                 GPIO00 #Pin Header & Screw Terminal
+  netint:                   GPIO12
+  netmosi:                  GPIO13
+  netmiso:                  GPIO14
+  netclk:                   GPIO15
+  netcs0:                   GPIO16
+  netrst:                   GPIO39
+  sdmiso:                   GPIO45 #Pin Header & Screw Terminal
+  sdmosi:                   GPIO47 #Pin Header & Screw Terminal
+  sdclk:                    GPIO48 #Pin Header & Screw Terminal
+  sdcs0:                    GPIO21
+  GPIO01:                  GPIO01 #Pin Header & Screw Terminal
+  dn:                       GPIO19 #Pin Header
+  dp:                       GPIO20 #Pin Header
+
+  #Digital Input
+  yfdn50:                   GPIO04 #Digital Input - DI1
+  yfs201:                   GPIO05 #Digital Input - DI2
+  phtank_reset:             GPIO06 #Digital Input - DI3
+  maintenance:              GPIO07 #Digital Input - DI4
+  dig_input05:              GPIO08 #Digital Input - DI5
+  dig_input06:              GPIO09 #Digital Input - DI6
+  dig_input07:              GPIO10 #Digital Input - DI7
+  dig_input08:              GPIO11 #Digital Input - DI8
+
+  #Digital Output 
+  dig_out_ph:               "0"
+  dig_out_tuya:             "1"
+  dig_out_3:                "2"
+  dig_out_4:                "3"
+  dig_out_5:                "4"
+  dig_out_6:                "5"
+  dig_out_chlor_left:       "6"
+  dig_out_chlor_right:      "7"
+
+  #Code Subs
+  modbusid_freq_inv:      modbus_freq_inv
+  modbusid_heat_pump:     modbus_sunway
+  modbusid_energy_meter:  meter_ds100
+  name_pzem17:            Elektrolyse
+
+################Die goldene Regel der Prioritäten###############################
+################################################################################
+# In ESPHome gilt: Höhere Zahlen werden zuerst ausgeführt.
+# 800.0 (WLAN/Netzwerk)
+# 600.0 (Core)
+# 200.0 (Standard Sensoren)
+# 40.0 (UART Bus Default) Die Hardware-Schnittstelle muss bereit sein.
+# 40.0 (Modbus Hub Default) Der Controller, der die Kommunikation verwaltet und zeitgleich mit UART startet
+# 40.0 (Modbus Sensor Default) Erbt die Priorität des Controllers.
+# -15.0 (Dein Ziel für on_boot)
+
+# Für den Poolcontroller folgendes:
+# 800.0 (WLAN/Netzwerk)
+# 600.0 (Core)
+# 200.0 (Standard Sensoren)
+# 40.0 (UART Bus) Die Hardware-Schnittstelle muss bereit sein.
+# 35.0 (Modbus Hub) Der Controller, der die Kommunikation verwaltet und zeitgleich mit UART startet
+# 30.0 (Modbus Sensor) Erbt die Priorität des Controllers.
+# 10.0 (Dein Ziel für on_boot)
+
+# Zentrale Verwaltung der Prioritäten
+  uart_prior:       "40.0"
+  modbushub_prior:  "35.0"
+  modbusctrl_prior: "30.0"
+  on_boot_prior:    "10.0"
+
+  #Update frequency und command throttle für Modbus
+      #command_throttle (Optional, Time): minimum time in between 2 requests to the device. Default is 0ms.
+      #update_interval (Optional, Time): The interval that the sensors should be checked. Defaults to 60 seconds.
+  throttle_modbus_heatpump:      "200ms"
+  upd_int_modbus_heatpump:       "60s"
+  throttle_modbus_energy_meter:  "100ms"
+  upd_int_modbus_energy_meter:   "60s"
+
+  # #Poolcontroller-Logics Intial Values
+  checkIntervalORP: "2 min" #Angabe nach der Zahl ist wichtig!!
+  checkIntervalPH: "15 min" #Angabe nach der Zahl ist wichtig!!
+#  durchflussDN50:  "0.2"
+
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  min_version: 2025.5.0
+  comment: ${device_comment}
+  name_add_mac_suffix: false
+  on_boot:
+    then:
+      - pcf85063.read_time:
+          id: pcf85063_time
+      - script.execute: script_on_boot
+  platformio_options:
+    board_build.arduino.memory_type: qio_opi
+
+packages:
+  globals: !include packages/globals.yaml
+  buttons: !include packages/buttons.yaml
+  dynamic_on_time: !include packages/dynamic_on_time.yaml
+  intervals: !include packages/intervals.yaml
+  numbers: !include packages/numbers.yaml
+  scripts: !include packages/scripts.yaml
+  selects: !include packages/selects.yaml
+  sensors: !include packages/sensors.yaml
+  switches: !include packages/switches.yaml
+  text_sensors: !include packages/text_sensors.yaml
+  binary_sensors: !include packages/binary_sensors.yaml
+external_components:
+  - source: github://hostcc/esphome-component-dynamic-on-time
+
+# ==========================================================
+# Board Configuration
+# ==========================================================
+# Module is ESP32-S3-WROOM-1U-N16R8 (16MB flash, 8MB PSRAM)
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+
+# ==========================================================
+# Core Configuration
+# ==========================================================
+#Must be activated to enter safe mode after 10 failed normal boot
+safe_mode:
+
+# https://esphome.io/components/esphome.html#adjusting-flash-writes
+preferences:
+  #setting interval to 15 minutes since this defines writing to flash
+  #Created a specific save script that is executed for things that need
+  #to save more quickly.
+  flash_write_interval: 15min
+
+#Enable logging
+debug:
+  update_interval: 15s
+
+#Logger must be at least debug (default)
+logger:
+  level: DEBUG
+  #level: INFO
+  baud_rate: 0
+  #enable for serial debugging
+  #baud_rate: 115200
+
+# ==========================================================
+# API
+# ==========================================================
+
+api:
+  encryption: 
+    key: !secret api_key
+  #no reboot in case HA is down - can require full reboot when HA is back
+  reboot_timeout: 0s
+  on_client_connected:
+    then:
+      - delay: 2s  # Kurze Gedenksekunde, bis der Log-Stream stabil ist
+      - lambda: |-
+          if (!id(boot_log_buffer).empty()) {
+            ESP_LOGW("boot_report", "---------------------------------------");
+            ESP_LOGW("boot_report", "   ZUSAMMENFASSUNG DES BOOT-VORGANGS   ");
+            ESP_LOGW("boot_report", "---------------------------------------");
+            
+            // Gibt den gesamten gesammelten Textblock aus
+            ESP_LOGW("boot_report", "%s", id(boot_log_buffer).c_str());
+            
+            ESP_LOGW("boot_report", "---------------------------------------");
+
+            // Optional: Wenn du den Bericht NUR EINMAL sehen willst (pro Reboot):
+            //id(boot_log_buffer) = ""; 
+          }
+
+
+# ==========================================================
+# Over the air updates
+# ==========================================================
+ota:
+  platform: esphome
+  password: !secret ota_pass
+
+
+# ==========================================================
+# Network Configuration
+# ==========================================================
+# Wi-FI or Ethernet can be enabled, not both concurrently.
+wifi:
+  #https://esphome.io/components/wifi.html#power-save-mode
+  power_save_mode: none
+  #No reboot if Wifi is missing - can require full reboot when wifi is back
+  reboot_timeout: 0s
+  domain: "${domain}"
+
+  networks:
+    - ssid: "${ssid1_ap}"
+      password: "${ssid1_pw}"
+    # - ssid: "${ssid2_ap}"
+    #   password: "${ssid2_pw}"
+    
+    #https://esphome.io/components/wifi.html#connecting-to-multiple-networks
+    #Instead using a AP, using a Rescue Network, so you can span a AP 
+    #with your mobile and ESP is connecting to the same
+    - ssid: "rescue"
+      password: "safemysoul"
+
+  on_connect:
+    then:
+      - lambda: |-
+          ESP_LOGI("wifi", "Verbunden mit SSID: %s, IP: %s",
+                  id(wifi_sta_ssid).state.c_str(),
+                  id(wifi_sta_ip).state.c_str());
+
+  on_disconnect:
+    then:
+      - lambda: |-
+          ESP_LOGW("wifi", "WLAN getrennt");
+
+  ap:
+captive_portal:
+
+## ethernet:
+##   type: W5500
+##   clk_pin: {spiclk}
+##   mosi_pin: {spimosi}
+##   miso_pin: {spimiso}
+##   cs_pin: {spics0}
+##   interrupt_pin: {spiint}
+##   reset_pin: {spirst}
+
+## # Bluetooth Tracker
+## esp32_ble_tracker:
+
+# ==========================================================
+# WebServer
+# ==========================================================
+web_server:
+  port: 80
+  version: 3
+  #Load JScript locally, so no internet required
+  css_include: "pool_webserver.css"
+  # Falls du auch JavaScript lokal haben willst (kein Internet für UI nötig):
+  local: true
+  sorting_groups:
+    - id: grp_status
+      name: "Status"
+      sorting_weight: 40
+    - id: grp_sensors
+      name: "Sensoren"
+      sorting_weight: 60
+    - id: grp_timer
+      name: "Timer"
+      sorting_weight: 80
+    - id: grp_error
+      name: "Fehler/Status"
+      sorting_weight: 90
+    - id: grp_config
+      name: "Konfiguration"
+      sorting_weight: 100
+    - id: grp_system
+      name: "System"
+      sorting_weight: 120
+    - id: grp_debug
+      name: "Diagnostik + Testing only (Gefährlich kaum Sicherheiten!)"
+      sorting_weight: 140
+
+# ==========================================================
+# Time Server and action
+# ==========================================================
+
+time:
+  #RTC is in use
+  - platform: pcf85063
+    id: pcf85063_time
+  #sychronizing the RTC by SNTP on a connect
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/Berlin
+    servers:
+    - pool.ntp.org
+    on_time_sync:
+      then:
+        # Update the RTC when the synchronization was successful
+        - pcf85063.write_time:
+    on_time:
+      - seconds: 2
+        minutes: 0
+        hours: 0
+        then:
+          - logger.log: 
+              format: "Zähler für tägliche Mengen zurückgesetzt."
+              level: info
+          - lambda: |
+              // PH-System
+              id(ph_today_ml) = 0.0f;
+              id(ph_last_cycle_ml) = 0.0f;
+              id(phdispenser_cycle_time) = 0.0f;
+              id(phdispenser_today_run_time) = 0.0f;
+              id(ph_cycles) = 1.0f;
+              id(ph_max_injection_reached) = false;
+              id(ph_needed) = false;
+              id(ph_locked) = false; // Sperre für neuen Tag aufheben
+
+              // Chlor-System
+              id(chlorinator_today_run_time) = 0.0f;
+              id(chlorinator_runtime_seconds) = 0; // Ergänzt
+              id(chlorinator_max_reached) = false;
+              id(chlorinator_remaining_seconds) = 0;
+              id(chlor_needed) = false;
+
+              // Pumpe
+              id(glo_runtime_today_seconds) = 0; 
+              
+              // Optional: Falls du einen Text-Sensor hast, 
+              // sofort aktualisieren, damit 00:00 im Dashboard steht
+              id(runtime_today).update(); //Tageszähler Pumpe
+      # Jeden 1. Januar um 00:00:00 Uhr
+      - seconds: 0
+        minutes: 0
+        hours: 0
+        days_of_month: 1
+        months: 1
+        then:
+          - lambda: |-
+              // Setzt den internen Zähler des pulse_counter auf 0
+              id(flow_pump).set_total_pulses(0);
+
+# ==========================================================
+# Hardware Buses
+# ==========================================================
+# I2C
+i2c:
+  sda: ${i2csda}
+  scl: ${i2cscl}
+  frequency: 100kHz
+  id: i2cbus
+  scan: false
+
+one_wire:
+  - platform: gpio
+    pin: 
+      number: ${onewire}
+
+##Not tested yet
+# spi:
+#   clk_pin: GPIO48
+#   mosi_pin: GPIO47
+#   miso_pin: GPIO45
+
+# 8-bit expander that drives DO1..DO8
+pca9554:
+  - id: tca9554_hub
+    address: 0x20
+
+### CANbus
+## canbus:
+##   - platform: esp32_can
+##     tx_pin: ${can_tx}
+##     rx_pin: ${can_rx}
+##     can_id: 4
+##     bit_rate: 125kbps
+
+#Tuya RX / TX
+uart:
+  - id: uart_0
+    tx_pin: ${txd0}
+    rx_pin: ${rxd0}
+    baud_rate: 115200
+    rx_buffer_size: 512
+    setup_priority: ${uart_prior}
+  
+
+## Modbus over RS485
+  - id: modbus_uart
+    tx_pin: ${txd1}
+    rx_pin: ${rxd1}
+    baud_rate: 9600
+    stop_bits: 1
+    parity: NONE
+    setup_priority: ${uart_prior}
+
+modbus:
+  id: rocket_modbus
+  uart_id: modbus_uart
+  flow_control_pin: ${flow_control}
+  setup_priority: ${modbushub_prior}
+
+modbus_controller:
+- id: modbus_freq_inv
+  modbus_id: rocket_modbus
+  address: 0x05
+  setup_priority: ${modbushub_prior}
+  command_throttle: 200ms
+  update_interval: 5s
+  max_cmd_retries: 1 #Default:4, nach zwei Fehlversuchen wird das Gerät als Offline markiert
+  on_offline:
+    then:
+      - lambda: |-
+          ESP_LOGW("modbus_freq_inv", "Controller meldet: Gerät ist offline. Nulle Sensoren.");
+          id(bs_inv_online).publish_state(false);
+          id(inv_voltage_out).publish_state(0.00);
+          id(inv_voltage_bus).publish_state(0.00);
+          id(inv_current_out).publish_state(0.00);
+          id(inv_torque_out).publish_state(0.00);
+          id(inv_speed).publish_state(0.00);
+          id(inv_running).publish_state(NAN);
+  on_online:
+    then:
+      - binary_sensor.template.publish:
+          id: bs_inv_online
+          state: ON
+
+- id: ${modbusid_heat_pump}
+  modbus_id: rocket_modbus
+  address: 0x01
+  setup_priority: -10
+  command_throttle: ${throttle_modbus_heatpump}
+  update_interval: ${upd_int_modbus_heatpump}
+  on_offline:
+    then:
+      - lambda: |-
+          ESP_LOGW("${modbusid_heat_pump}", "Controller meldet: Gerät ist offline. Nulle Sensoren.");
+          id(bs_hp_online).publish_state(false);
+  on_online:
+    then:
+      - binary_sensor.template.publish:
+          id: bs_hp_online
+          state: ON
+
+- id: pzem_hub
+  modbus_id: rocket_modbus
+  address: 0x01
+  setup_priority: -10
+  command_throttle: 100ms
+  #Das update interval wird nun auf Sensorebene vergeben
+  update_interval: "4s"
+  max_cmd_retries: 1 #Default:4, nach zwei Fehlversuchen wird das Gerät als Offline markiert
+  on_offline:
+      then:
+        - lambda: |-
+            ESP_LOGW("pzem_hub", "Controller meldet: Gerät ist offline. Nulle Sensoren.");
+            id(bs_pzem_online).publish_state(false);
+            id(pzem_dc_voltage).publish_state(0.0);
+            id(pzem_dc_current).publish_state(0.0);
+            id(pzem_dc_power).publish_state(0.0);
+  on_online:
+    then:
+      - binary_sensor.template.publish:
+          id: bs_pzem_online
+          state: ON
+
+#Tuya with ignoring what we do not need
+tuya:
+  uart_id: uart_0
+  ignore_mcu_update_on_datapoints: 
+  - "102"
+  - "103"
+  - "107"
+  - "108"
+  - "143"
+  - "142"
+  - "141"
+  - "138"
+  - "137"
+  - "136"
+  - "128"
+  - "127"
+  - "126"
+  - "123"
+  - "122"
+  - "121"
+  - "118"
+  - "117"
+  - "116"
+  - "113"
+  - "112"
+  - "111"
+  - "132"
+  - "133"
+
+# ==========================================================
+# Accessories
+# ==========================================================
+
+# Buzzer
+####OLD###
+# status_led:
+# #LED-Zustand Bedeutung
+# # Blinken langsam ->  WLAN wird gesucht
+# # Blinken schnell ->  Verbindung zu API/MQTT noch nicht fertig
+# # Dauerlicht AN ->  WLAN + API/MQTT OK
+# # Aus -> Gerät ist aus / GPIO invertiert
+#   pin:
+#     number: ${ledwifi}
+#     inverted: true
+
+# output:
+#   - platform: ledc
+#     pin: ${buzzer}
+#     id: rtttl_out
+
+# rtttl:
+#   output: rtttl_out
+
+
+output:
+  - platform: ledc
+    id: rtttl_out
+    pin:
+      number: ${buzzer}
+      ignore_strapping_warning: true
+
+rtttl:
+  id: rtttl_buzzer
+  output: rtttl_out
+  gain: 30%
+
+# RGB LED
+light:
+  - platform: esp32_rmt_led_strip
+    id: rgb_led
+    name: "RGB LED"
+    chipset: WS2812
+    rgb_order: RGB
+    pin: ${ledwifi}
+    num_leds: 1
+
+# ==========================================================
+# Sensors
+# ==========================================================
+
+##Not tested yet
+# sd_card:
+#   cs_pin: GPIO21
+
+
+  # --- Digital Inputs -----------------------------------------
+  # - platform: gpio
+  #   id: di1 - di8
+  #   name: "DI1"
+  #   pin:
+  #     number: ${boot_btn}
+  #     mode: INPUT_PULLUP
+  #     inverted: true
+  #   filters:
+  #     - delayed_on_off: 10ms
+
+
+# --- Digital Outputs ----------------------------------------
+# switch:
+#   - platform: gpio
+#     name: "DO1"
+#     id: do1
+#     pin:
+#       pca9554: tca9554_hub
+#       number: 0 - 7
+#       mode:
+#         output: true
+#     inverted: true

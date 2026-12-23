@@ -101,3 +101,38 @@ button:
             ESP_LOGI("PH Max Day Reset", "PH heute (ml) zurückgesetzt");
         - rtttl.play: 'two_short:d=4,o=5,b=100:16e6,16e6'
 
+  #Switch to restart the device
+  # 1) Der interne Restart-Befehl (Hardware-Ebene)
+  - platform: restart
+    id: restart_normal
+
+  # 2) Der interne Safe-Mode-Befehl (Hardware-Ebene)
+  - platform: safe_mode
+    id: restart_safe
+
+  # 3) Dein Template-Button für den normalen Neustart
+  - platform: template
+    name: "Neustart (Normal)"
+    id: btn_restart_normal
+    icon: "mdi:restart"
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: grp_system
+    on_press:
+      - script.execute: script_stopp_all
+      - script.wait: script_stopp_all
+      - button.press: restart_normal
+
+  # 4) Dein Template-Button für den Safe Mode
+  - platform: template
+    name: "Neustart (Safe Mode)"
+    id: btn_restart_safe
+    icon: "mdi:shield-sync"
+    disabled_by_default: true
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: grp_debug
+    on_press:
+      - script.execute: script_stopp_all
+      - script.wait: script_stopp_all
+      - button.press: restart_safe
