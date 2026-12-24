@@ -25,10 +25,8 @@ substitutions:
   device_comment: "WaveShare ESP32-S3-POE-ETH-8DI-8DO Device"
   friendly_name: "pool"
 
-  #wifi domain to use, standard =  .local
-  domain: .local
-  #domain: !secret domain_iot
-  #domain: !secret domain_pidri
+  #domain: domain_local / domain_iot / domain_pidri
+  domain: !secret domain_iot
 
   ssid1_ap: !secret wifi_autox
   ssid1_pw: !secret wifi_autox_pass

@@ -3,10 +3,8 @@ substitutions:
   friendly_name: "pool"
   friendly_name_entity: "#"
 
-  #wifi domain to use, standard =  .local
-  domain: .local
-  #domain: !secret domain_iot
-  #domain: !secret domain_pidri
+  #domain: domain_local / domain_iot / domain_pidri
+  domain: !secret domain_iot
 
   ssid1_ap: !secret wifi_pidri
   ssid1_pw: !secret wifi_pidri_pass
